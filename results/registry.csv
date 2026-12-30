@@ -1,0 +1,45 @@
+class,status,configs,justification
+AdaBoostClassifier,przetestowana,AdaBoost,Boosting drzew o jednym podziale przez zmianę wag próbek.
+BaggingClassifier,przetestowana,Bagging,Bagging drzew; siatka steruje losowością próbek i cech.
+BernoulliNB,przetestowana,BernoulliNB,"Wariant dydaktyczny: cechy binaryzowane po standaryzacji (powyżej lub poniżej średniej), z utratą informacji."
+CalibratedClassifierCV,przetestowana,Calibrated,"Kalibracja LinearSVC metodą sigmoid; daje prawdopodobieństwa, których LinearSVC nie ma."
+CategoricalNB,przetestowana,CategoricalNB,Wariant dydaktyczny: cechy zdyskretyzowane w Pipeline; liczba przedziałów jest strojona.
+ClassifierChain,poza rankingiem,,Zadanie wieloetykietowe; Wine ma jedną etykietę z trzech klas.
+ComplementNB,przetestowana,ComplementNB,Wariant dydaktyczny: odmiana MultinomialNB dla niezrównoważonych klas.
+DecisionTreeClassifier,przetestowana,DecisionTree,"Pojedyncze, interpretowalne drzewo; siatka ogranicza jego złożoność."
+DummyClassifier,przetestowana,Dummy,Punkt odniesienia: zawsze najczęstsza klasa treningowa; celowo bez strojenia.
+ExtraTreeClassifier,przetestowana,ExtraTree,Drzewo z losowymi progami podziału; składnik ExtraTrees.
+ExtraTreesClassifier,przetestowana,ExtraTrees,Las z losowymi progami; porównanie z RandomForest.
+FixedThresholdClassifier,poza rankingiem,,Stały próg klasyfikacji binarnej; Wine ma trzy klasy.
+GaussianNB,przetestowana,GaussianNB,"Naturalny wariant NB dla cech ciągłych; wariancje liczone osobno dla każdej cechy, więc skalowanie nie jest potrzebne."
+GaussianProcessClassifier,przetestowana,GaussianProcess,"Model probabilistyczny z jądrem RBF; bez optymalizacji jądra, bo skalę wybiera wspólna wewnętrzna CV."
+GradientBoostingClassifier,przetestowana,GradientBoosting,Boosting gradientowy płytkich drzew.
+HistGradientBoostingClassifier,przetestowana,HistGradientBoosting,"Boosting na histogramach; domyślne 20 próbek w liściu to dużo przy 113 próbkach, stąd wariant 5."
+KNeighborsClassifier,przetestowana,KNeighbors,Podstawowy model oparty na odległości; pokazuje znaczenie skalowania.
+LabelPropagation,przetestowana,LabelPropagation,"Wszystkie etykiety dostępne, więc działa jak głosowanie ważone jądrem RBF; gamma dobrana do 13 standaryzowanych cech (domyślne 20 daje wagi bliskie zera)."
+LabelSpreading,przetestowana,LabelSpreading,Wszystkie etykiety dostępne; alpha pozwala częściowo zmienić etykiety treningowe.
+LinearDiscriminantAnalysis,przetestowana,LDA,Rozkłady normalne ze wspólną kowariancją; solver lsqr pozwala stroić shrinkage.
+LinearSVC,przetestowana,LinearSVC,Liniowy SVM (liblinear) w schemacie jeden kontra reszta.
+LogisticRegression,przetestowana,LogisticRegression,"Prosty, interpretowalny punkt odniesienia; C steruje siłą regularyzacji L2."
+LogisticRegressionCV,poza rankingiem,,Wewnętrzny dobór C; odpowiada mu LogisticRegression w Pipeline z GridSearchCV.
+MLPClassifier,przetestowana,MLP,Mała sieć neuronowa; solver lbfgs dobrze nadaje się do małych zbiorów.
+MultiOutputClassifier,poza rankingiem,,Wiele zmiennych docelowych; Wine ma jedną.
+MultinomialNB,przetestowana,MultinomialNB,"Wariant dydaktyczny: model zliczeń na cechach przeskalowanych do [0, 1]."
+NearestCentroid,przetestowana,NearestCentroid,Jeden środek na klasę; bardzo mało parametrów przy małej próbie.
+NuSVC,przetestowana,NuSVC (linear); NuSVC (RBF),Dwie konfiguracje: jądra linear i RBF; parametr nu zamiast C.
+OneVsOneClassifier,przetestowana,OneVsOne,Dekompozycja na pary klas z regresją logistyczną; porównanie z wersją wieloklasową.
+OneVsRestClassifier,przetestowana,OneVsRest,Dekompozycja jeden kontra reszta z regresją logistyczną.
+OutputCodeClassifier,przetestowana,OutputCode,Kody korekcyjne z regresją logistyczną; strojona jest długość losowego kodu.
+PassiveAggressiveClassifier,przetestowana,PassiveAggressive,"Uczenie online; klasa przestarzała w 1.8 (FutureWarning), zachowana dla kompletności."
+Perceptron,przetestowana,Perceptron,"Najprostszy klasyfikator liniowy, bez marginesu; kara L2 daje parametr do strojenia."
+QuadraticDiscriminantAnalysis,przetestowana,QDA,Osobna kowariancja każdej klasy; przy małych klasach potrzebuje regularyzacji.
+RadiusNeighborsClassifier,przetestowana,RadiusNeighbors,"Sąsiedzi w stałym promieniu, dobranym do 13 standaryzowanych cech (typowa odległość to około √26 ≈ 5,1); bez sąsiadów zwraca najczęstszą klasę treningową."
+RandomForestClassifier,przetestowana,RandomForest,Uśrednianie drzew uczonych na próbach bootstrap i losowych podzbiorach cech.
+RidgeClassifier,przetestowana,RidgeClassifier,Regresja grzbietowa na etykietach zakodowanych jako −1/1.
+RidgeClassifierCV,poza rankingiem,,Wewnętrzny dobór alpha; odpowiada mu RidgeClassifier w Pipeline z GridSearchCV.
+SGDClassifier,przetestowana,SGD,Liniowy SVM uczony stochastycznym spadkiem gradientu; wrażliwy na skalę cech.
+SVC,przetestowana,SVC (linear); SVC (RBF); SVC (poly); SVC (sigmoid),"Cztery konfiguracje: jądra linear, RBF, poly i sigmoid."
+SelfTrainingClassifier,przetestowana,SelfTraining,"Brak próbek bez etykiet, więc sprowadza się do regresji logistycznej; demonstracja API."
+StackingClassifier,przetestowana,Stacking,"Regresja logistyczna łączy predykcje LogisticRegression, KNeighbors i GaussianNB."
+TunedThresholdClassifierCV,poza rankingiem,,Optymalizacja progu klasyfikacji binarnej; Wine ma trzy klasy.
+VotingClassifier,przetestowana,Voting,Głosowanie twarde lub miękkie tych samych modeli bazowych co w Stacking.
