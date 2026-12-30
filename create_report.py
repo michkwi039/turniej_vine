@@ -4,7 +4,9 @@ Najpierw uruchom benchmark.py. Analiza wstępna korzysta wyłącznie z developme
 z części testowej do raportu trafiają tylko liczebności klas.
 """
 
+import platform
 from decimal import ROUND_HALF_UP, Decimal
+from importlib.metadata import version
 from pathlib import Path
 
 import matplotlib
@@ -29,7 +31,6 @@ from reportlab.platypus import (
     KeepTogether,
     Paragraph,
     SimpleDocTemplate,
-    Spacer,
     Table,
     TableStyle,
 )
@@ -37,12 +38,25 @@ from sklearn.decomposition import PCA
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from benchmark import RESULTS_DIR, ROOT, load_data
+from benchmark import (
+    CLASSES,
+    EXCLUDED,
+    INNER_SEED,
+    INNER_SPLITS,
+    MODEL_SEED,
+    OUTER_REPEATS,
+    OUTER_SEED,
+    OUTER_SPLITS,
+    RESULTS_DIR,
+    ROOT,
+    SCORING,
+    SPLIT_SEED,
+    load_data,
+)
 
 FIGURES_DIR = ROOT / "figures"
 REPORT_PATH = ROOT / "Turniej_Wine_Nazwisko.pdf"
 
-CLASSES = [0, 1, 2]
 # Stałe kolory i znaczniki klas na wszystkich wykresach (zestaw czytelny też przy
 # zaburzeniach widzenia barw).
 CLASS_COLORS = ["#257de0", "#f47230", "#00b894"]
@@ -270,6 +284,14 @@ STYLES = {
         "body", fontName="DejaVuSans", fontSize=9, leading=13.5, alignment=TA_JUSTIFY,
         spaceAfter=6,
     ),
+    "bullet": ParagraphStyle(
+        "bullet", fontName="DejaVuSans", fontSize=9, leading=13.5, leftIndent=14,
+        bulletIndent=3, spaceAfter=3,
+    ),
+    "cell": ParagraphStyle("cell", fontName="DejaVuSans", fontSize=6.8, leading=9),
+    "cell_header": ParagraphStyle(
+        "cell_header", fontName="DejaVuSans-Bold", fontSize=6.8, leading=9
+    ),
     "caption": ParagraphStyle(
         "caption", fontName="DejaVuSans", fontSize=8, leading=11.5, alignment=TA_CENTER,
         spaceBefore=4, spaceAfter=12,
@@ -304,6 +326,33 @@ def data_table(header, rows, col_widths, caption):
         )
     )
     return KeepTogether([table, paragraph(caption, "caption")])
+
+
+def bullets(items):
+    return [Paragraph(item, STYLES["bullet"], bulletText="•") for item in items]
+
+
+def text_table(header, rows, col_widths, caption):
+    """Długa tabela tekstowa: zawija wiersze w komórkach i dzieli się między strony."""
+    cells = [[paragraph(h, "cell_header") for h in header]]
+    cells += [[paragraph(str(value), "cell") for value in row] for row in rows]
+    table = Table(cells, colWidths=col_widths, repeatRows=1)
+    table.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LINEABOVE", (0, 0), (-1, 0), 1, colors.black),
+                ("LINEBELOW", (0, 0), (-1, 0), 0.5, colors.black),
+                ("LINEBELOW", (0, 1), (-1, -2), 0.25, colors.HexColor(AXIS)),
+                ("LINEBELOW", (0, -1), (-1, -1), 1, colors.black),
+                ("LEFTPADDING", (0, 0), (-1, -1), 3),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+                ("TOPPADDING", (0, 0), (-1, -1), 1.5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
+            ]
+        )
+    )
+    return [table, paragraph(caption, "caption")]
 
 
 def figure(path, caption, width=TEXT_WIDTH):
@@ -434,9 +483,9 @@ def build_section_1(X_dev, y_dev, stats):
             "oparte na odległości (np. KNN, SVC z jądrem RBF) praktycznie porównywałyby więc "
             "próbki według jednej cechy. Skala wpływa też na modele liniowe z regularyzacją, bo "
             "kara zależy od wielkości współczynników. Drzewa dzielą dane progami na pojedynczych "
-            f"cechach, więc standaryzacja nie jest im potrzebna. {code('StandardScaler')} będzie "
-            f"częścią {code('Pipeline')} i będzie dopasowywany tylko na danych treningowych "
-            "danego foldu."
+            f"cechach, więc standaryzacja nie jest im potrzebna. {code('StandardScaler')} jest "
+            f"częścią {code('Pipeline')} i jest dopasowywany tylko na danych treningowych "
+            "danego foldu (punkt 3.3)."
         ),
         paragraph(
             f"Na rysunku 2 klasy najwyraźniej różnią się pod względem {code('flavanoids')} "
@@ -508,24 +557,190 @@ def build_section_1(X_dev, y_dev, stats):
     ]
 
 
+# --- Sekcja 3: klasyfikatory i protokół -------------------------------------
+
+
+def build_section_3(registry, configs, stats):
+    n_dev, n_test = sum(counts(stats, "development")), sum(counts(stats, "test"))
+    n_excluded = int((registry["status"] == EXCLUDED).sum())
+    n_tested = len(registry) - n_excluded
+    per_class = configs["estimator"].value_counts()
+    n_candidates = int(configs["n_candidates"].sum())
+    n_folds = OUTER_SPLITS * OUTER_REPEATS
+    # Na fold: model bazowy, każdy kandydat na foldach wewnętrznych i końcowe dopasowanie.
+    n_fits = n_folds * (2 * len(configs) + INNER_SPLITS * n_candidates)
+
+    return [
+        paragraph("3. Klasyfikatory i protokół", "h1"),
+        paragraph("3.1. Rejestr klas", "h2"),
+        paragraph(
+            f"Rejestr zbudowano funkcją {code('all_estimators(type_filter="classifier")')} z "
+            f"scikit-learn {version('scikit-learn')}. Zwraca ona {len(registry)} klasy. "
+            f"Przetestowano {n_tested} z nich w {len(configs)} konfiguracjach, a {n_excluded} jest "
+            f"poza rankingiem, bo dotyczą innego typu zadania albo powielają strojenie wykonywane "
+            f"przez {code('GridSearchCV')}. {code('SVC')} ma {per_class['SVC']} konfiguracje, "
+            f"{code('NuSVC')} {per_class['NuSVC']}, a pozostałe klasy po jednej. Tabela 4 podaje "
+            f"status i uzasadnienie każdej klasy (plik {code('results/registry.csv')})."
+        ),
+        *text_table(
+            ["Klasa API", "Status", "Uzasadnienie"],
+            [
+                [code(r["class"]), r["status"], r["justification"]]
+                for r in registry.to_dict("records")
+            ],
+            [4.9 * cm, 2.4 * cm, 9.7 * cm],
+            f"<b>Tabela 4.</b> Rejestr {len(registry)} klas klasyfikatorów scikit-learn "
+            f"{version('scikit-learn')}.",
+        ),
+        paragraph(
+            f"{len(configs)} pozycje turnieju to nie {len(configs)} niezależne rodziny algorytmów. "
+            f"Sześć konfiguracji to warianty SVM z różnymi jądrami, a {code('LinearSVC')} i "
+            f"{code('SGD')} to kolejne liniowe SVM. {code('OneVsOne')}, "
+            f"{code('OneVsRest')}, {code('OutputCode')} i {code('SelfTraining')} opakowują tę samą "
+            f"regresję logistyczną, która jest też składnikiem {code('Stacking')} i "
+            f"{code('Voting')}. {code('BernoulliNB')}, {code('MultinomialNB')}, "
+            f"{code('ComplementNB')} i {code('CategoricalNB')} są wariantami dydaktycznymi, bo ich "
+            "założenia nie pasują do ciągłych pomiarów chemicznych. Liczba wierszy nie jest więc "
+            "miarą różnorodności."
+        ),
+        paragraph("3.2. Model bazowy i strojony", "h2"),
+        paragraph(
+            "<b>Model bazowy</b> to jawna konfiguracja z rejestru przed strojeniem, razem z "
+            "przygotowaniem danych i ustawieniami technicznymi. Nie zawsze są to ustawienia "
+            f"domyślne biblioteki. Na przykład {code('RadiusNeighbors')} ma promień 4 zamiast 1, "
+            "bo po standaryzacji 13 cech w domyślnym promieniu zwykle nie ma żadnych sąsiadów. "
+            f"<b>Model strojony</b> to ten sam {code('Pipeline')} umieszczony w "
+            f"{code('GridSearchCV')}. Ustawienia bazowe są zawsze jednym z punktów siatki, więc "
+            "różnica między wersjami wynika wyłącznie z wyboru parametrów."
+        ),
+        paragraph(
+            f"Tabela 5 zawiera wszystkie konfiguracje. Łącznie siatki mają {n_candidates} "
+            f"kandydatów i zostały ustalone przed obejrzeniem wyników. {code('Dummy')} ma celowo "
+            "jednego kandydata, bo jako punkt odniesienia nie powinien być strojony. Uzasadnienie "
+            "wyboru każdej konfiguracji i pełne ustawienia modeli bazowych są w "
+            f"{code('results/configs.csv')}."
+        ),
+        *text_table(
+            ["Nazwa", "Estymator", "Preprocessing", "Siatka parametrów", "Kandydaci"],
+            [
+                [
+                    r["config"],
+                    code(r["estimator"]),
+                    # Metoda kwantyli to szczegół techniczny; zostaje w configs.csv.
+                    r["preprocessing"]
+                    .replace(", quantile_method='averaged_inverted_cdf'", "")
+                    .replace("KBinsDiscretizer(", "KBinsDiscretizer<br/>("),
+                    code(r["grid"].replace("; ", ";<br/>")),
+                    r["n_candidates"],
+                ]
+                for r in configs.to_dict("records")
+            ],
+            [2.8 * cm, 4.6 * cm, 3.3 * cm, 4.55 * cm, 1.75 * cm],
+            f"<b>Tabela 5.</b> {len(configs)} konfiguracje i ich siatki parametrów (razem "
+            f"{n_candidates} kandydatów).",
+        ),
+        paragraph("3.3. Pipeline i ochrona przed przeciekiem", "h2"),
+        paragraph(
+            "Przeciek powstaje, gdy informacja z danych oceniających trafia do uczenia, na przykład "
+            "przez średnią i SD policzone przed podziałem na foldy. Dlatego każda transformacja "
+            f"jest krokiem {code('Pipeline')}, który {code('GridSearchCV')} dopasowuje od nowa "
+            "wyłącznie na części treningowej danego podziału, także wewnętrznego. Foldy "
+            "walidacyjne i test są tylko przekształcane gotową transformacją. W szczególności:"
+        ),
+        *bullets(
+            [
+                f"modele zależne od skali mają {code('StandardScaler')}, a drzewa, ich zespoły i "
+                f"{code('GaussianNB')} dostają surowe cechy,",
+                f"{code('MultinomialNB')} i {code('ComplementNB')} wymagają wartości nieujemnych, "
+                f"więc używają {code('MinMaxScaler(clip=True)')}: bez obcięcia próbka walidacyjna "
+                "poniżej minimum treningowego dałaby wartość ujemną,",
+                f"{code('CategoricalNB')} dostaje cechy podzielone na przedziały, których granice "
+                "też są wyznaczane na treningu,",
+                f"w {code('Calibrated')}, {code('Stacking')} i {code('Voting')} skalowanie jest "
+                "wewnątrz modeli bazowych, bo kalibracja i stacking same dzielą dane na foldy,",
+                "modele półnadzorowane uczą się na treningu z kompletem etykiet i nie dostają cech "
+                f"próbek walidacyjnych. {code('SelfTraining')} sprowadza się wtedy do "
+                "opakowanej regresji logistycznej, więc jest demonstracją API, a nie oceną korzyści z danych "
+                "nieetykietowanych.",
+            ]
+        ),
+        paragraph("3.4. Protokół oceny", "h2"),
+        *bullets(
+            [
+                f"<b>Test odłożony:</b> {n_test} próbek, {code(f'random_state={SPLIT_SEED}')}. Nie "
+                "bierze udziału w strojeniu ani w wyborze modelu.",
+                f"<b>Zewnętrzna CV:</b> {code('RepeatedStratifiedKFold')}, {OUTER_SPLITS} foldów × "
+                f"{OUTER_REPEATS} powtórzenia, {code(f'random_state={OUTER_SEED}')}. Trening ma 113 "
+                "lub 114 próbek, a walidacja 29 lub 28. Foldy są identyczne dla wszystkich "
+                "konfiguracji oraz dla modeli bazowych i strojonych.",
+                f"<b>Wewnętrzna CV:</b> {code('StratifiedKFold')}, {INNER_SPLITS} foldy z "
+                f"przemieszaniem, {code(f'random_state={INNER_SEED}')}. {code('GridSearchCV')} "
+                f"wybiera parametry według {code(f'scoring="{SCORING}"')}, po czym dopasowuje "
+                "wybrany wariant na całym treningu zewnętrznym.",
+                f"<b>Losowość modeli:</b> {code(f'random_state={MODEL_SEED}')} wszędzie, gdzie model "
+                "ma ten parametr. To jedna inicjalizacja, więc jej wpływu na wynik nie badano.",
+                f"<b>Skala obliczeń:</b> {n_folds} foldów × (2 × {len(configs)} + {INNER_SPLITS} × "
+                f"{n_candidates}) = {n_fits} dopasowań.",
+            ]
+        ),
+        paragraph(
+            "Zagnieżdżenie oddziela dobór parametrów od oceny: fold zewnętrzny nie uczestniczy w "
+            "strojeniu modelu, który ocenia. Nie usuwa to jednak optymizmu wynikającego z wybrania "
+            f"najlepszego z {len(configs)} wyników, a foldy współdzielą próbki, więc nie są "
+            "niezależne."
+        ),
+        paragraph("3.5. Ranking i zamrożenie wyboru", "h2"),
+        paragraph(
+            "Ranking powstaje z wyników modeli strojonych. O kolejności decyduje średnie F1 macro z "
+            f"{n_folds} foldów zewnętrznych, przy remisie średnia accuracy, a na końcu nazwa "
+            "konfiguracji (alfabetycznie). Średnie są przed sortowaniem zaokrąglane do 10 miejsc "
+            "po przecinku, żeby o remisie nie decydował błąd zmiennoprzecinkowy. Zwycięzca i lista "
+            "modeli do oceny na teście są zapisywane w "
+            f"{code('results/frozen_selection.json')} przed uruchomieniem testu."
+        ),
+        paragraph("3.6. Model końcowy", "h2"),
+        paragraph(
+            f"Po zamrożeniu wyboru parametry są strojone ponownie na wszystkich {n_dev} próbkach "
+            "development z 5-krotną CV, a model jest dopasowywany na całym development. Następnie "
+            f"jest oceniany jeden raz na {n_test} próbkach testu. Wynik testu nie zmienia "
+            "zwycięzcy, siatek ani kolejności modeli."
+        ),
+        paragraph("3.7. Odtwarzalność", "h2"),
+        paragraph(
+            f"Użyto Pythona {platform.python_version()}, scikit-learn {version('scikit-learn')}, "
+            f"numpy {version('numpy')} i pandas {version('pandas')}; pełna lista wersji jest w "
+            f"{code('requirements.txt')}. Każde dopasowanie działa na jednym wątku, a "
+            f"{code('--jobs')} zrównolegla tylko pary (konfiguracja, fold), więc liczba procesów "
+            f"nie zmienia wyników. Wyniki odtwarzają polecenia {code('python benchmark.py --jobs 4')} "
+            f"i {code('python create_report.py')}, a instalację szybko sprawdza "
+            f"{code('python benchmark.py --smoke --out smoke_results')}. Pliki CSV trafiają do "
+            f"{code('results/')}, a wykresy do {code('figures/')}."
+        ),
+    ]
+
+
 def main():
     setup_matplotlib()
     register_fonts()
 
     stats = load_stats()
     X_dev, y_dev = load_development()
+    registry = pd.read_csv(RESULTS_DIR / "registry.csv")
+    configs = pd.read_csv(RESULTS_DIR / "configs.csv")
 
     story = [
         paragraph("Turniej algorytmów uczenia maszynowego<br/>Wine — porównanie klasyfikatorów", "title"),
         paragraph("Raport projektowy", "subtitle"),
         *build_section_1(X_dev, y_dev, stats),
+        *build_section_3(registry, configs, stats),
     ]
     # invariant=1 pomija datę utworzenia, więc ten sam wynik daje identyczny plik PDF.
     document = SimpleDocTemplate(
         str(REPORT_PATH),
         pagesize=A4,
-        leftMargin=2 * cm,
-        rightMargin=2 * cm,
+        # Ramka strony ma własny odstęp 6 pt; po odjęciu tekst ma dokładnie TEXT_WIDTH.
+        leftMargin=(A4[0] - TEXT_WIDTH) / 2 - 6,
+        rightMargin=(A4[0] - TEXT_WIDTH) / 2 - 6,
         topMargin=1.8 * cm,
         bottomMargin=2 * cm,
         title="Turniej Wine: porównanie klasyfikatorów",
