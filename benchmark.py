@@ -2,7 +2,9 @@
 
 Etapy (--stage):
 - prepare: splits.csv, data_stats.csv, registry.csv i configs.csv, bez uczenia modeli,
-- cv:      to samo oraz zagnieżdżona CV: folds.csv, predictions.csv i warnings.txt,
+- cv:      to samo oraz zagnieżdżona CV (folds.csv, predictions.csv, warnings.txt),
+           eksperyment skalowania (scaling.csv), ranking (ranking.csv) i zamrożenie
+           wyboru modeli do testu (frozen_selection.json),
 - final:   jednorazowa ocena na teście (jeszcze niezaimplementowana),
 - all:     cv, a potem final.
 
@@ -18,6 +20,8 @@ import time
 import warnings
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime
+from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
@@ -92,6 +96,11 @@ INNER_SEED = 2027
 SCORING = "f1_macro"
 
 MODEL_SEED = 42  # random_state wszystkich modeli z losowością
+
+# Lista do testu: najlepsze z rankingu oraz stałe punkty odniesienia (prosty model i Dummy).
+TEST_TOP_N = 5
+TEST_REFERENCES = ["LogisticRegression", "Dummy"]
+RANKING_DECIMALS = 10  # remisy nie mogą zależeć od błędu zmiennoprzecinkowego
 
 CLASSES = [0, 1, 2]
 SMOKE_FOLDS = 2
@@ -775,6 +784,102 @@ def run_cv(X_dev, y_dev, folds, configs, jobs, out):
     return folds_table
 
 
+# --- Eksperyment skalowania -------------------------------------------------
+
+
+def run_scaling(X_dev, y_dev, folds, out):
+    """KNN (k=5) i SVC RBF (C=1) ze StandardScaler i bez, na tych samych foldach."""
+    models = {
+        "KNeighbors (k=5)": KNeighborsClassifier(n_neighbors=5),
+        "SVC RBF (C=1)": SVC(kernel="rbf", C=1, gamma="scale"),
+    }
+    rows = []
+    for name, model in models.items():
+        for with_scaler in [False, True]:
+            for fold, tr, va in folds:
+                pipeline = scaled(clone(model)) if with_scaler else clone(model)
+                scores, _ = fit_and_evaluate(
+                    pipeline, X_dev.iloc[tr], y_dev.iloc[tr], X_dev.iloc[va], y_dev.iloc[va]
+                )
+                del scores["fit_s"], scores["predict_s"]
+                rows.append({"model": name, "scaled": with_scaler, "fold": fold, **scores})
+    save_csv(pd.DataFrame(rows), out / "scaling.csv")
+
+
+# --- Ranking i zamrożenie wyboru --------------------------------------------
+
+
+def build_ranking(folds_table, configs):
+    """Średnie i SD (ddof=1) z foldów; o kolejności decydują wyniki modeli strojonych.
+
+    Reguła: F1 macro malejąco, accuracy malejąco, nazwa alfabetycznie (bez rozróżniania
+    wielkości liter).
+    """
+    metrics = ["f1_macro", "accuracy", "precision_macro", "recall_macro", "train_f1_macro"]
+    columns = [f"{variant}_{m}" for variant in ["tuned", "base"] for m in metrics]
+    grouped = folds_table.groupby("config")[columns]
+    mean, sd = grouped.mean(), grouped.std(ddof=1)
+
+    ranking = pd.DataFrame({"group": {c.name: c.group for c in configs}})
+    for column in columns:
+        ranking[f"{column}_mean"] = mean[column].round(RANKING_DECIMALS)
+        ranking[f"{column}_sd"] = sd[column].round(RANKING_DECIMALS)
+    ranking = ranking.rename_axis("config").reset_index()
+    ranking["name_key"] = ranking["config"].str.casefold()
+    ranking = ranking.sort_values(
+        ["tuned_f1_macro_mean", "tuned_accuracy_mean", "name_key"], ascending=[False, False, True]
+    ).drop(columns="name_key")
+    ranking.insert(0, "rank", range(1, len(ranking) + 1))
+    assert len(ranking) == len(configs) and not ranking.isna().any(axis=None)
+    return ranking
+
+
+def freeze_selection(ranking, out):
+    """Zapisuje zwycięzcę i listę modeli do testu, zanim test zostanie użyty.
+
+    Istniejącego pliku nigdy nie nadpisuje: ponowne obliczenia mogą tylko potwierdzić
+    zamrożony wybór albo przerwać działanie.
+    """
+    path = out / "frozen_selection.json"
+    chosen = set(ranking["config"].head(TEST_TOP_N)) | set(TEST_REFERENCES)
+    selected = ranking[ranking["config"].isin(chosen)]
+    winner, test_models = selected["config"].iloc[0], selected["config"].tolist()
+
+    if path.exists():
+        frozen = json.loads(path.read_text(encoding="utf-8"))
+        if (frozen["winner"], frozen["test_models"]) != (winner, test_models):
+            sys.exit(f"Ranking nie zgadza się z wyborem zamrożonym {frozen['frozen_at']}.")
+        print(f"Wybór zamrożony {frozen['frozen_at']} jest zgodny z rankingiem.")
+        return
+
+    selection = {
+        "winner": winner,
+        "test_models": test_models,
+        "frozen_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "ranking_rule": "średnie F1 macro modeli strojonych z 10 foldów zewnętrznych (malejąco), "
+        "accuracy (malejąco), nazwa (alfabetycznie)",
+        "selection_rule": f"{TEST_TOP_N} najlepszych z rankingu oraz "
+        f"{' i '.join(TEST_REFERENCES)}, w kolejności rankingu CV",
+        "cv_results": [
+            {
+                "rank": int(r["rank"]),
+                "config": r["config"],
+                "f1_macro": r["tuned_f1_macro_mean"],
+                "accuracy": r["tuned_accuracy_mean"],
+            }
+            for r in selected.to_dict("records")
+        ],
+        "versions": {
+            "python": sys.version.split()[0],
+            **{name: version(name) for name in ["scikit-learn", "numpy", "pandas"]},
+        },
+    }
+    path.write_text(
+        json.dumps(selection, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
+    print(f"Zamrożono wybór: zwycięzca {winner}, do testu {', '.join(test_models)}")
+
+
 # --- Uruchomienie -----------------------------------------------------------
 
 
@@ -842,7 +947,12 @@ def main():
         configs = [c for c in configs if c.name in SMOKE_CONFIGS]
         folds = folds[:SMOKE_FOLDS]
     if args.stage in ("cv", "all"):
-        run_cv(X_dev, y_dev, folds, configs, args.jobs, args.out)
+        folds_table = run_cv(X_dev, y_dev, folds, configs, args.jobs, args.out)
+        run_scaling(X_dev, y_dev, folds, args.out)
+        ranking = build_ranking(folds_table, configs)
+        save_csv(ranking, args.out / "ranking.csv")
+        if not args.smoke:
+            freeze_selection(ranking, args.out)
     print(f"Wyniki zapisano w {args.out}")
 
     if args.stage in ("final", "all") and not args.smoke:

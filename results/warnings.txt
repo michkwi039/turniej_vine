@@ -1,0 +1,41 @@
+konfiguracja | fold | wariant | kategoria | liczba wystąpień | komunikat
+PassiveAggressive | fold 1 | base | FutureWarning | 1x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 1 | tuned | FutureWarning | 12x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 2 | base | FutureWarning | 1x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 2 | tuned | FutureWarning | 12x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 3 | base | FutureWarning | 1x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 3 | tuned | FutureWarning | 12x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 4 | base | FutureWarning | 1x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 4 | tuned | FutureWarning | 12x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 5 | base | FutureWarning | 1x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 5 | tuned | FutureWarning | 12x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 6 | base | FutureWarning | 1x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 6 | tuned | FutureWarning | 12x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 7 | base | FutureWarning | 1x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 7 | tuned | FutureWarning | 12x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 8 | base | FutureWarning | 1x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 8 | tuned | FutureWarning | 12x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 9 | base | FutureWarning | 1x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 9 | tuned | FutureWarning | 12x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 10 | base | FutureWarning | 1x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+PassiveAggressive | fold 10 | tuned | FutureWarning | 12x | Class PassiveAggressiveClassifier is deprecated; this is deprecated in version 1.8 and will be removed in 1.10. Use `SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1', eta0=1.0)` instead.
+SelfTraining | fold 1 | base | UserWarning | 1x | y contains no unlabeled samples
+SelfTraining | fold 1 | tuned | UserWarning | 10x | y contains no unlabeled samples
+SelfTraining | fold 2 | base | UserWarning | 1x | y contains no unlabeled samples
+SelfTraining | fold 2 | tuned | UserWarning | 10x | y contains no unlabeled samples
+SelfTraining | fold 3 | base | UserWarning | 1x | y contains no unlabeled samples
+SelfTraining | fold 3 | tuned | UserWarning | 10x | y contains no unlabeled samples
+SelfTraining | fold 4 | base | UserWarning | 1x | y contains no unlabeled samples
+SelfTraining | fold 4 | tuned | UserWarning | 10x | y contains no unlabeled samples
+SelfTraining | fold 5 | base | UserWarning | 1x | y contains no unlabeled samples
+SelfTraining | fold 5 | tuned | UserWarning | 10x | y contains no unlabeled samples
+SelfTraining | fold 6 | base | UserWarning | 1x | y contains no unlabeled samples
+SelfTraining | fold 6 | tuned | UserWarning | 10x | y contains no unlabeled samples
+SelfTraining | fold 7 | base | UserWarning | 1x | y contains no unlabeled samples
+SelfTraining | fold 7 | tuned | UserWarning | 10x | y contains no unlabeled samples
+SelfTraining | fold 8 | base | UserWarning | 1x | y contains no unlabeled samples
+SelfTraining | fold 8 | tuned | UserWarning | 10x | y contains no unlabeled samples
+SelfTraining | fold 9 | base | UserWarning | 1x | y contains no unlabeled samples
+SelfTraining | fold 9 | tuned | UserWarning | 10x | y contains no unlabeled samples
+SelfTraining | fold 10 | base | UserWarning | 1x | y contains no unlabeled samples
+SelfTraining | fold 10 | tuned | UserWarning | 10x | y contains no unlabeled samples
