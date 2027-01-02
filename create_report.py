@@ -4,7 +4,9 @@ Najpierw uruchom benchmark.py. Analiza wstępna korzysta wyłącznie z developme
 z części testowej do raportu trafiają tylko liczebności klas.
 """
 
+import json
 import platform
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from importlib.metadata import version
 from pathlib import Path
@@ -35,6 +37,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 from sklearn.decomposition import PCA
+from sklearn.metrics import confusion_matrix
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -51,6 +54,7 @@ from benchmark import (
     ROOT,
     SCORING,
     SPLIT_SEED,
+    TEST_TOP_N,
     load_data,
 )
 
@@ -64,6 +68,7 @@ CLASS_MARKERS = ["o", "s", "^"]
 DIVERGING = LinearSegmentedColormap.from_list(
     "blue_gray_red", ["#257de0", "#efefef", "#ec4647"]
 )
+SEQUENTIAL = LinearSegmentedColormap.from_list("blues", ["#f3f8fe", "#84b9f3", "#1b64be"])
 INK, INK_SECONDARY, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
 
 FIGURE_WIDTH_IN = 6.7  # szerokość kolumny tekstu, żeby czcionki nie były skalowane
@@ -75,6 +80,17 @@ def num(value, digits=2):
     exact = Decimal(str(round(float(value), 10)))
     rounded = exact.quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP)
     return f"{rounded:f}".replace(".", ",").replace("-", "−")
+
+
+def pct(value, digits=2):
+    """Udział jako procent (albo różnica udziałów w punktach procentowych)."""
+    return num(100 * value, digits)
+
+
+def signed_pp(value):
+    """Zmiana w punktach procentowych ze znakiem; zero bez znaku."""
+    text = pct(value)
+    return f"+{text}" if value > 0 and text != "0,00" else text.replace("−0,00", "0,00")
 
 
 def by_class(series, digits=2):
@@ -246,6 +262,95 @@ def plot_pca(scores, y_dev, explained):
     return save_figure(fig, "rys4_pca_2d.png")
 
 
+def plot_ranking(ranking, test_models):
+    """Ranking CV; Dummy leży daleko poza zakresem osi, więc jest opisany słownie."""
+    shown = ranking[ranking["config"] != "Dummy"]
+    dummy = ranking[ranking["config"] == "Dummy"].iloc[0]
+    positions = np.arange(len(shown))
+    mean, sd = 100 * shown["tuned_f1_macro_mean"], 100 * shown["tuned_f1_macro_sd"]
+    chosen = shown["config"].isin(test_models).to_numpy()
+    threshold = mean.iloc[0] - sd.iloc[0]
+
+    fig, ax = plt.subplots(figsize=(FIGURE_WIDTH_IN, 7.6), layout="constrained")
+    for mask, color, label in [
+        (chosen, CLASS_COLORS[0], "wybrane do testu"),
+        (~chosen, "#8c8c8c", "pozostałe konfiguracje"),
+    ]:
+        ax.errorbar(
+            mean[mask], positions[mask], xerr=sd[mask], fmt="o", color=color, markersize=5,
+            elinewidth=1.3, markeredgecolor="white", markeredgewidth=0.6, label=label,
+        )
+    ax.axvline(threshold, color=INK_SECONDARY, linewidth=1, linestyle=(0, (6, 4)), zorder=0)
+    ax.annotate(
+        f"zwycięzca − 1 SD: {num(threshold, 1)}%", (threshold, -0.8),
+        xytext=(0, 3), textcoords="offset points", ha="center", va="bottom", fontsize=7,
+        color=INK_SECONDARY,
+    )
+    ax.set_yticks(positions, [f"{r}. {c}" for r, c in zip(shown["rank"], shown["config"])])
+    ax.set_ylim(len(shown) - 0.2, -0.8)
+    ax.tick_params(axis="y", length=0, labelsize=7)
+    ax.set_xlabel(
+        "Średnie F1 macro z 10 foldów [%], słupki ±1 SD. Oś nie zaczyna się od zera.\n"
+        f"Poza zakresem: {dummy['rank']}. Dummy, {pct(dummy['tuned_f1_macro_mean'], 1)} ± "
+        f"{pct(dummy['tuned_f1_macro_sd'], 1)}"
+    )
+    ax.set_ylabel("Konfiguracja (miejsce w rankingu)")
+    ax.grid(axis="x")
+    ax.legend(loc="lower left", bbox_to_anchor=(0, 0.06))
+    return save_figure(fig, "rys5_ranking_cv.png")
+
+
+def plot_scaling(summary):
+    models = list(dict.fromkeys(model for model, _ in summary.index))
+    fig, ax = plt.subplots(figsize=(5.2, 3.0), layout="constrained")
+    width = 0.2
+    for offset, with_scaler, color, label in [
+        (-0.11, False, "#8c8c8c", "bez skalowania"),
+        (0.11, True, CLASS_COLORS[0], "ze StandardScaler"),
+    ]:
+        mean = [100 * summary.at[(m, with_scaler), "mean"] for m in models]
+        sd = [100 * summary.at[(m, with_scaler), "std"] for m in models]
+        positions = np.arange(len(models)) + offset
+        ax.bar(positions, mean, width, color=color, label=label)
+        ax.errorbar(positions, mean, yerr=sd, fmt="none", ecolor=INK, elinewidth=1, capsize=3)
+        for x, m, s in zip(positions, mean, sd):
+            ax.annotate(
+                num(m, 1), (x, m + s), xytext=(0, 3), textcoords="offset points",
+                ha="center", va="bottom",
+            )
+    ax.set_xticks(range(len(models)), models)
+    ax.tick_params(axis="x", length=0)
+    ax.set_xlim(-0.5, len(models) - 0.5)
+    ax.set_ylim(0, 112)
+    ax.set_yticks(range(0, 101, 20))
+    ax.set_xlabel("Model (te same parametry i foldy)")
+    ax.set_ylabel("Średnie F1 macro [%], ±1 SD")
+    ax.legend(loc="center left", bbox_to_anchor=(1, 0.5))
+    return save_figure(fig, "rys7_skalowanie.png")
+
+
+def plot_confusion(matrix, name):
+    fig, ax = plt.subplots(figsize=(3.6, 3.1), layout="constrained")
+    shares = matrix / matrix.sum(axis=1, keepdims=True)
+    ax.imshow(shares, cmap=SEQUENTIAL, vmin=0, vmax=1)
+    for i in CLASSES:
+        for j in CLASSES:
+            ax.text(
+                j, i, f"{matrix[i, j]}\n({pct(shares[i, j], 1)}%)", ha="center", va="center",
+                color="white" if shares[i, j] > 0.5 else INK,
+            )
+    ax.set_xticks(CLASSES)
+    ax.set_yticks(CLASSES)
+    ax.set_xticks(np.arange(4) - 0.5, minor=True)
+    ax.set_yticks(np.arange(4) - 0.5, minor=True)
+    ax.grid(which="minor", color="white", linewidth=2)
+    ax.tick_params(which="both", length=0)
+    ax.spines[:].set_visible(False)
+    ax.set_xlabel("Klasa przewidziana")
+    ax.set_ylabel("Klasa prawdziwa")
+    return save_figure(fig, name)
+
+
 # --- Elementy raportu -------------------------------------------------------
 
 
@@ -307,21 +412,26 @@ def code(text):
     return f'<font name="DejaVuSansMono">{text}</font>'
 
 
-def data_table(header, rows, col_widths, caption):
-    """Tabela: pierwsza kolumna to nazwy w kodzie, pozostałe to liczby."""
+def data_table(header, rows, col_widths, caption, compact=False):
+    """Tabela: pierwsza kolumna to nazwy, pozostałe to liczby.
+
+    Wersja zwarta mieści 42 konfiguracje na jednej stronie.
+    """
+    size, padding = (7, 1.1) if compact else (8, 2.5)
+    name_font = "DejaVuSans" if compact else "DejaVuSansMono"
     table = Table([header, *rows], colWidths=col_widths, repeatRows=1)
     table.setStyle(
         TableStyle(
             [
-                ("FONT", (0, 0), (-1, 0), "DejaVuSans-Bold", 8),
-                ("FONT", (0, 1), (0, -1), "DejaVuSansMono", 8),
-                ("FONT", (1, 1), (-1, -1), "DejaVuSans", 8),
+                ("FONT", (0, 0), (-1, 0), "DejaVuSans-Bold", size),
+                ("FONT", (0, 1), (0, -1), name_font, size),
+                ("FONT", (1, 1), (-1, -1), "DejaVuSans", size),
                 ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
                 ("LINEABOVE", (0, 0), (-1, 0), 1, colors.black),
                 ("LINEBELOW", (0, 0), (-1, 0), 0.5, colors.black),
                 ("LINEBELOW", (0, -1), (-1, -1), 1, colors.black),
-                ("TOPPADDING", (0, 0), (-1, -1), 2.5),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
+                ("TOPPADDING", (0, 0), (-1, -1), padding),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), padding),
             ]
         )
     )
@@ -560,7 +670,8 @@ def build_section_1(X_dev, y_dev, stats):
 # --- Sekcja 3: klasyfikatory i protokół -------------------------------------
 
 
-def build_section_3(registry, configs, stats):
+def build_section_3(registry, configs, stats, frozen):
+    frozen_at = datetime.fromisoformat(frozen["frozen_at"])
     n_dev, n_test = sum(counts(stats, "development")), sum(counts(stats, "test"))
     n_excluded = int((registry["status"] == EXCLUDED).sum())
     n_tested = len(registry) - n_excluded
@@ -696,7 +807,15 @@ def build_section_3(registry, configs, stats):
             "konfiguracji (alfabetycznie). Średnie są przed sortowaniem zaokrąglane do 10 miejsc "
             "po przecinku, żeby o remisie nie decydował błąd zmiennoprzecinkowy. Zwycięzca i lista "
             "modeli do oceny na teście są zapisywane w "
-            f"{code('results/frozen_selection.json')} przed uruchomieniem testu."
+            f"{code('results/frozen_selection.json')} przed uruchomieniem testu, a kolejne "
+            "uruchomienia nie mogą tego pliku nadpisać."
+        ),
+        paragraph(
+            f"Wybór zamrożono {frozen_at:%d.%m.%Y} o godz. {frozen_at:%H:%M}. Zwycięzcą jest "
+            f"{code(frozen['winner'])}, a do testu trafia {TEST_TOP_N} najlepszych konfiguracji oraz "
+            f"dwa punkty odniesienia: {code('LogisticRegression')} jako prosty model i "
+            f"{code('Dummy')}. Kolejność na teście jest kolejnością z rankingu CV: "
+            f"{', '.join(frozen['test_models'])}."
         ),
         paragraph("3.6. Model końcowy", "h2"),
         paragraph(
@@ -719,6 +838,369 @@ def build_section_3(registry, configs, stats):
     ]
 
 
+# --- Sekcja 4: porównanie wyników -------------------------------------------
+
+
+def build_section_4(ranking, folds, predictions, frozen):
+    f1, sd = ranking["tuned_f1_macro_mean"], ranking["tuned_f1_macro_sd"]
+    by_name = ranking.set_index("config")
+    winner, second = ranking["config"].iloc[0], ranking["config"].iloc[1]
+    dummy = by_name.loc["Dummy"]
+
+    within_sd = ranking["config"][f1 >= f1[0] - sd[0]].tolist()
+    errors = (
+        predictions[predictions["y_true"] != predictions["y_pred"]].groupby("config").size()
+    )
+    per_fold = folds.pivot(index="fold", columns="config", values="tuned_f1_macro")
+    same_folds = int(np.isclose(per_fold[winner], per_fold[second]).sum())
+
+    # Remis na ostatnim miejscu listy do testu, rozstrzygnięty nazwą.
+    last = ranking.iloc[TEST_TOP_N - 1]
+    tied = ranking["config"][
+        (f1 == last["tuned_f1_macro_mean"])
+        & (ranking["tuned_accuracy_mean"] == last["tuned_accuracy_mean"])
+    ].tolist()
+
+    # Tezy z tekstu: jeśli wyniki się zmienią, raport się nie zbuduje.
+    assert winner == frozen["winner"]
+    assert "LogisticRegression" in within_sd
+    weakest = ["BernoulliNB", "DecisionTree", "ComplementNB", "ExtraTree"]
+    assert ranking["config"].iloc[-5:].tolist() == [*weakest, "Dummy"]
+    assert all(f1[0] - by_name.at[c, "tuned_f1_macro_mean"] > by_name.at[c, "tuned_f1_macro_sd"]
+               for c in weakest)
+    assert tied == ["ExtraTrees", "OneVsRest", "RandomForest"]
+
+    # Środek stawki: poza zasięgiem 1 SD od zwycięzcy, ale przed najsłabszą grupą.
+    middle = ranking[
+        ~ranking["config"].isin(within_sd) & ~ranking["config"].isin([*weakest, "Dummy"])
+    ]
+    middle_loss = f1[0] - middle["tuned_f1_macro_mean"]
+    # O ile strata do zwycięzcy przekracza własne SD konfiguracji.
+    excess = (f1[0] - by_name["tuned_f1_macro_mean"] - by_name["tuned_f1_macro_sd"])
+    assert excess[middle["config"]].max() < 0.01 < 0.025 < excess[weakest].min()
+
+    def f1_of(config):
+        return pct(by_name.at[config, "tuned_f1_macro_mean"], 1)
+
+    return [
+        paragraph("4. Porównanie wyników", "h1"),
+        paragraph("4.1. Metryki", "h2"),
+        *bullets(
+            [
+                "<b>Accuracy:</b> odsetek trafnych odpowiedzi.",
+                "<b>Precision macro:</b> dla każdej klasy udział trafnych wśród próbek "
+                "przypisanych do tej klasy, uśredniony po klasach z równymi wagami.",
+                "<b>Recall macro:</b> dla każdej klasy udział jej próbek rozpoznanych poprawnie, "
+                "uśredniony po klasach z równymi wagami.",
+                "<b>F1 macro:</b> średnia harmoniczna precision i recall liczona osobno dla każdej "
+                "klasy, a dopiero potem uśredniona z równymi wagami.",
+            ]
+        ),
+        paragraph(
+            "F1 macro nie jest na ogół średnią harmoniczną precision macro i recall macro, bo "
+            "kolejność uśredniania ma znaczenie. Przykład: jeśli klasa A ma precision 1 i recall "
+            "0,5, a klasa B odwrotnie, to obie mają F1 równe 0,67 i tyle wynosi F1 macro. "
+            "Precision macro i recall macro są wtedy równe 0,75, a ich średnia harmoniczna też "
+            "0,75."
+        ),
+        paragraph(
+            "Accuracy waży klasy ich liczebnością, a F1 macro traktuje je jednakowo i karze za "
+            f"pominięcie którejkolwiek. Najlepiej widać to na {code('Dummy')}, który zawsze "
+            f"przewiduje najczęstszą klasę: accuracy wynosi {pct(dummy['tuned_accuracy_mean'], 1)}%, "
+            f"ale F1 dwóch pominiętych klas to 0, więc F1 macro spada do "
+            f"{pct(dummy['tuned_f1_macro_mean'], 1)}%. Dla dobrych modeli obie metryki są prawie "
+            "równe, bo klasy są dość zrównoważone, a błędów jest mało."
+        ),
+        paragraph("4.2. Wyniki walidacji krzyżowej", "h2"),
+        paragraph(
+            f"Tabela 6 i rysunek 5 pokazują wyniki modeli strojonych w kolejności rankingu. Wygrywa "
+            f"{code(winner)} ze średnim F1 macro {pct(f1[0], 1)}% (SD {pct(sd[0], 1)} pp)."
+        ),
+        data_table(
+            ["Model", "Accuracy [%]", "Precision macro [%]", "Recall macro [%]", "F1 macro [%]",
+             "SD F1 [pp]"],
+            [
+                [
+                    f"{r['rank']}. {r['config']}",
+                    *(pct(r[f"tuned_{m}_mean"])
+                      for m in ("accuracy", "precision_macro", "recall_macro", "f1_macro")),
+                    pct(r["tuned_f1_macro_sd"]),
+                ]
+                for r in ranking.to_dict("records")
+            ],
+            [4.4 * cm, 2.2 * cm, 3.2 * cm, 2.7 * cm, 2.4 * cm, 2.1 * cm],
+            f"<b>Tabela 6.</b> Wyniki zewnętrznej CV modeli strojonych: średnie z {len(per_fold)} "
+            f"foldów, SD z {code('ddof=1')}. SD pozostałych metryk są w "
+            f"{code('results/ranking.csv')}.",
+            compact=True,
+        ),
+        paragraph("4.3. Które różnice są duże", "h2"),
+        paragraph(
+            "<b>Czołówka jest nierozróżnialna.</b> "
+            f"{len(within_sd)} z {len(ranking)} konfiguracji ma średnie F1 macro nie niższe niż "
+            f"wynik zwycięzcy minus 1 SD ({pct(f1[0] - sd[0], 1)}%), w tym {code('LogisticRegression')} "
+            f"({f1_of('LogisticRegression')}%). Fold walidacyjny ma 28 lub 29 próbek, więc jedna "
+            f"pomyłka zmienia w nim accuracy o około 3,5 pp. {code(winner)} myli się "
+            f"{errors[winner]} razy na 284 predykcje, {code(second)} {errors[second]} razy, a "
+            f"{code('LogisticRegression')} {errors['LogisticRegression']} razy. W {same_folds} z "
+            f"{len(per_fold)} foldów dwa pierwsze modele mają identyczne F1 macro. Przewaga lidera "
+            "to pojedyncze próbki, a nie dowód, że model jest lepszy."
+        ),
+        paragraph(
+            f"<b>Środek stawki</b> to miejsca {middle['rank'].min()}–{middle['rank'].max()}. Te "
+            f"konfiguracje tracą do zwycięzcy {pct(middle_loss.min(), 1)}–{pct(middle_loss.max(), 1)} "
+            f"pp przy własnym SD {pct(middle['tuned_f1_macro_sd'].min(), 1)}–"
+            f"{pct(middle['tuned_f1_macro_sd'].max(), 1)} pp. Strata przekracza własne SD najwyżej "
+            f"o {pct(excess[middle['config']].max(), 1)} pp, więc jest porównywalna ze zmiennością "
+            "foldów i na tych danych nie da się jej pewnie ocenić."
+        ),
+        paragraph(
+            f"<b>Wyraźnie słabsze są:</b> {code('ExtraTree')} ({f1_of('ExtraTree')}%), "
+            f"{code('ComplementNB')} ({f1_of('ComplementNB')}%), {code('DecisionTree')} "
+            f"({f1_of('DecisionTree')}%) i {code('BernoulliNB')} ({f1_of('BernoulliNB')}%). Ich "
+            f"strata do zwycięzcy przekracza własne SD o {pct(excess[weakest].min(), 1)}–"
+            f"{pct(excess[weakest].max(), 1)} pp. Pojedyncze drzewa są też "
+            f"najbardziej niestabilne (SD {pct(by_name.at['ExtraTree', 'tuned_f1_macro_sd'], 1)} i "
+            f"{pct(by_name.at['DecisionTree', 'tuned_f1_macro_sd'], 1)} pp), a uśrednienie wielu "
+            f"drzew w {code('ExtraTrees')} i {code('RandomForest')} daje {f1_of('ExtraTrees')}%. "
+            f"{code('BernoulliNB')} widzi tylko, czy cecha jest powyżej średniej, więc traci "
+            f"informację. {code('ComplementNB')} i {code('MultinomialNB')} dostają te same dane i "
+            "oba są modelami zliczeń, a mimo to drugi ma "
+            f"{f1_of('MultinomialNB')}%, więc samo to założenie nie tłumaczy słabego wyniku "
+            f"pierwszego; przyczyny nie badano. {code('Dummy')} "
+            "potwierdza, że wszystkie modele nauczyły się znacznie więcej niż częstości klas."
+        ),
+        paragraph(
+            f"<b>Remis na granicy listy do testu.</b> {code(tied[0])}, {code(tied[1])} i "
+            f"{code(tied[2])} mają identyczne średnie F1 macro i accuracy. O tym, że do testu "
+            f"trafia {code(tied[0])}, zdecydowała dopiero kolejność alfabetyczna, czyli reguła "
+            "ustalona przed obliczeniami, a nie jakość modelu."
+        ),
+        figure(
+            plot_ranking(ranking, frozen["test_models"]),
+            "<b>Rysunek 5.</b> Ranking CV. Słupki to ±1 SD między foldami, a nie przedział ufności "
+            "ani wynik testu istotności, dlatego mogą sięgać powyżej 100%. "
+            f"{len(within_sd)} z {len(ranking)} konfiguracji mieści się w odległości 1 SD od "
+            "zwycięzcy.",
+        ),
+        paragraph("4.4. Ograniczenia porównania", "h2"),
+        paragraph(
+            "Foldy współdzielą próbki, a każda próbka jest oceniana dwa razy, więc 10 wyników nie "
+            "jest niezależnych i SD może zaniżać rzeczywistą niepewność. Zwycięzca jest maksimum z "
+            f"{len(ranking)} wyników, więc jego średnia jest prawdopodobnie zbyt optymistyczna. Nie "
+            "wykonano testów istotności, dlatego raport nie twierdzi, że któraś różnica jest "
+            "istotna statystycznie."
+        ),
+    ]
+
+
+# --- Sekcja 5: strojenie i wpływ skalowania ---------------------------------
+
+
+def build_section_5(X_dev, ranking, folds, scaling):
+    change = ranking["tuned_f1_macro_mean"] - ranking["base_f1_macro_mean"]
+    change.index = ranking["config"]
+    sd = ranking.set_index("config")["tuned_f1_macro_sd"]
+    base = ranking.set_index("config")["base_f1_macro_mean"]
+    winner, top = ranking["config"].iloc[0], ranking["tuned_f1_macro_mean"].iloc[0]
+    tolerance = 1e-9
+    better, worse = int((change > tolerance).sum()), int((change < -tolerance).sum())
+    best_gains, worst = change.nlargest(2), change.nsmallest(2)
+
+    chosen = folds[folds["config"] == winner]["best_params"].map(json.loads)
+    reg_params = chosen.map(lambda p: p["model__reg_param"]).value_counts()
+    svc_choices = folds[folds["config"] == "SVC (RBF)"]["best_params"].map(json.loads)
+    svc_base = int((svc_choices == {"model__C": 1, "model__gamma": "scale"}).sum())
+
+    summary = scaling.groupby(["model", "scaled"])["f1_macro"].agg(["mean", "std"])
+    gains = summary["mean"].unstack()
+    gains = gains[True] - gains[False]
+    raw_variance = float(X_dev.to_numpy().var())
+    n_features = X_dev.shape[1]
+
+    # Tezy z tekstu: jeśli wyniki się zmienią, raport się nie zbuduje.
+    assert (change.abs() < sd).all()
+    assert sorted(base[base > top + tolerance].index) == ["NuSVC (linear)", "OneVsOne"]
+    assert abs(base["SVC (RBF)"] - top) < tolerance
+    assert reg_params.to_dict() == {0.1: 6, 0.5: 4}
+
+    return [
+        paragraph("5. Strojenie i wpływ skalowania", "h1"),
+        paragraph("5.1. Model bazowy a strojony", "h2"),
+        paragraph(
+            "Tabela 8 porównuje obie wersje każdej konfiguracji na tych samych 10 foldach "
+            f"zewnętrznych. Strojenie podniosło średnie F1 macro w {better} konfiguracjach, "
+            f"obniżyło w {worse}, a w {len(change) - better - worse} nic nie zmieniło. Mediana "
+            f"zmiany to {signed_pp(change.median())} pp. Najwięcej zyskały {code(best_gains.index[0])} "
+            f"({signed_pp(best_gains.iloc[0])} pp) i {code(best_gains.index[1])} "
+            f"({signed_pp(best_gains.iloc[1])} pp), a straciły {code(worst.index[0])} "
+            f"({signed_pp(worst.iloc[0])} pp) i {code(worst.index[1])} ({signed_pp(worst.iloc[1])} "
+            "pp). Każda z tych zmian jest mniejsza niż SD między foldami, więc opisuje ten "
+            "eksperyment, a nie trwały zysk lub stratę."
+        ),
+        paragraph("Strojenie nie musi poprawić wyniku z kilku powodów:"),
+        *bullets(
+            [
+                "<b>Mała wewnętrzna walidacja.</b> Wynik kandydata to średnia z 3 foldów po około "
+                "38 próbek, więc jedna pomyłka zmienia go o około 0,9 pp. To ten sam rząd "
+                "wielkości co większość zmian w tabeli 8, więc o wyborze parametrów często "
+                "decydują pojedyncze próbki.",
+                f"<b>Niestabilne parametry.</b> {code(winner)} wybiera "
+                f"{code('reg_param=0.1')} w {reg_params[0.1]} foldach, a {code('0.5')} w "
+                f"{reg_params[0.5]}. {code('SVC (RBF)')} trafia na swoje ustawienia bazowe w "
+                f"{svc_base} foldach, a w pozostałych wybiera inne, co obniża średnią z 10 foldów o "
+                f"{pct(-change['SVC (RBF)'], 1)} pp.",
+                "<b>Mniej danych przy wyborze.</b> Kandydaci uczą się na około 75 próbkach, a model "
+                "końcowy foldu na 113 lub 114, więc najlepsze ustawienia mogą być inne.",
+                "<b>Ograniczone siatki.</b> Siatka ma od 1 do 6 punktów i zawiera ustawienia bazowe. "
+                "Jeśli one już są dobre, strojenie może tylko je potwierdzić albo pogorszyć.",
+            ]
+        ),
+        paragraph(
+            f"Bazowe wersje {code('OneVsOne')} i {code('NuSVC (linear)')} mają średnią "
+            f"{pct(base['OneVsOne'])}%, a {code('SVC (RBF)')} {pct(base['SVC (RBF)'])}%, czyli nie "
+            f"mniej niż strojony zwycięzca ({pct(top)}%). Ranking opiera się jednak na modelach "
+            "strojonych, bo tak ustalono przed obliczeniami. Zmiana reguły po zobaczeniu tabeli "
+            "byłaby dopasowaniem do wyników."
+        ),
+        data_table(
+            ["Model", "Bazowe F1 CV [%]", "Strojone F1 CV [%]", "Zmiana [pp]"],
+            [
+                [f"{r['rank']}. {r['config']}", pct(r["base_f1_macro_mean"]),
+                 pct(r["tuned_f1_macro_mean"]), signed_pp(change[r["config"]])]
+                for r in ranking.to_dict("records")
+            ],
+            [4.6 * cm, 3.3 * cm, 3.5 * cm, 2.6 * cm],
+            "<b>Tabela 8.</b> Porównanie modeli bazowych i strojonych na tych samych foldach, w "
+            "kolejności rankingu.",
+            compact=True,
+        ),
+        paragraph("5.2. Wpływ skalowania", "h2"),
+        paragraph(
+            f"W osobnym eksperymencie {code('KNeighborsClassifier(n_neighbors=5)')} i "
+            f"{code('SVC(kernel="rbf", C=1)')} oceniono ze {code('StandardScaler')} i bez niego, z "
+            "identycznymi parametrami i foldami. Skalowanie jest dopasowywane tylko na treningu "
+            f"foldu. Bez skalowania KNN traci {pct(gains.iloc[0], 1)} pp, a SVC "
+            f"{pct(gains.iloc[1], 1)} pp (tabela 9, rysunek 7). To wielokrotnie więcej niż "
+            f"{pct(sd.iloc[0], 1)} pp, w których mieści się cała czołówka rankingu, więc dla tych "
+            "modeli przygotowanie danych znaczy więcej niż wybór algorytmu z czołówki."
+        ),
+        data_table(
+            ["Model", "Bez skalowania [%]", "Ze skalowaniem [%]", "Zmiana [pp]"],
+            [
+                [
+                    model,
+                    *(f"{pct(summary.at[(model, s), 'mean'])} ± {pct(summary.at[(model, s), 'std'])}"
+                      for s in (False, True)),
+                    signed_pp(gains[model]),
+                ]
+                for model in gains.index
+            ],
+            [4.6 * cm, 3.7 * cm, 3.7 * cm, 2.6 * cm],
+            "<b>Tabela 9.</b> Eksperyment ze skalowaniem: średnie F1 macro ± SD z 10 foldów przy "
+            "tych samych parametrach i podziałach.",
+        ),
+        figure(
+            plot_scaling(summary),
+            "<b>Rysunek 7.</b> Wpływ skalowania na F1 macro. Oba modele oparte na odległości bez "
+            "skalowania wypadają znacznie gorzej, a różnica wielokrotnie przekracza SD między "
+            "foldami.",
+            width=13 * cm,
+        ),
+        paragraph(
+            f"<b>Zależność {code('gamma="scale"')} od wariancji.</b> Jądro RBF to exp(−γ·d²), gdzie "
+            f"d jest odległością euklidesową, a {code('gamma="scale"')} oznacza γ = 1 / (liczba cech "
+            "· Var(X)), z wariancją liczoną po wszystkich wartościach macierzy treningowej. Po "
+            f"standaryzacji Var(X) = 1, więc γ = 1/{n_features} ≈ {num(1 / n_features, 3)}. Dla "
+            f"surowych danych development Var(X) ≈ {num(raw_variance, 0)}, głównie przez "
+            f"{code('proline')}, i γ ≈ {num(1e6 / (n_features * raw_variance), 1)}·10<super>−6</super>. "
+            f"{code('scale')} dopasowuje więc γ do łącznej skali danych, ale nie wyrównuje proporcji "
+            f"między cechami. O podobieństwie próbek nadal decyduje prawie wyłącznie "
+            f"{code('proline')}, a pozostałe 12 cech prawie nie ma znaczenia."
+        ),
+    ]
+
+
+# --- Sekcja 6: przeuczenie i błędy ------------------------------------------
+
+
+def build_section_6(ranking, predictions):
+    winner = ranking["config"].iloc[0]
+    by_name = ranking.set_index("config")
+    train, val = by_name["tuned_train_f1_macro_mean"], by_name["tuned_f1_macro_mean"]
+    gap = train - val
+    perfect = train.index[train > 1 - 1e-9]
+    boosting = ["AdaBoost", "GradientBoosting", "HistGradientBoosting"]
+
+    oof = predictions[(predictions["config"] == winner) & (predictions["set"] == "oof")]
+    matrix = confusion_matrix(oof["y_true"], oof["y_pred"], labels=CLASSES)
+    wrong = oof[oof["y_true"] != oof["y_pred"]]
+    per_sample = wrong.groupby(["sample_id", "y_true", "y_pred"]).size()
+    others = predictions[(predictions["config"] != "Dummy") & (predictions["sample_id"] == 83)]
+    missed_83 = int((others["y_true"] != others["y_pred"]).sum())
+
+    # Tezy z tekstu: jeśli wyniki się zmienią, raport się nie zbuduje.
+    assert per_sample.to_dict() == {(25, 0, 1): 1, (83, 1, 2): 2}
+    assert gap.nlargest(5).index.tolist()[:2] == ["ExtraTree", "DecisionTree"]
+    assert set(gap.nlargest(5).index[2:]) == set(boosting) <= set(perfect)
+    assert {"RandomForest", "MLP"} <= set(perfect)
+
+    return [
+        paragraph("6. Przeuczenie i błędy", "h1"),
+        paragraph("6.1. Luka trening–walidacja", "h2"),
+        paragraph(
+            "Tabela 11 porównuje F1 macro modeli strojonych na części treningowej foldu i na "
+            f"walidacji. Największą lukę mają pojedyncze drzewa: {code('ExtraTree')} "
+            f"({pct(gap['ExtraTree'], 1)} pp) i {code('DecisionTree')} "
+            f"({pct(gap['DecisionTree'], 1)} pp), a po nich trzy metody boostingu "
+            f"({pct(gap[boosting].min(), 1)}–{pct(gap[boosting].max(), 1)} pp). U zwycięzcy luka "
+            f"wynosi {pct(gap[winner], 1)} pp."
+        ),
+        paragraph(
+            "Luka jest jednym z sygnałów przeuczenia, ale nie jego dowodem. "
+            f"{len(perfect)} konfiguracji ma 100% na treningu, a ich luki są bardzo różne: "
+            f"{code('RandomForest')} {pct(gap['RandomForest'], 1)} pp i {code('MLP')} "
+            f"{pct(gap['MLP'], 1)} pp przy wynikach z czołówki, a {code('AdaBoost')} "
+            f"{pct(gap['AdaBoost'], 1)} pp przy wyraźnie niższym. Wynik 100% na treningu niczego "
+            "więc nie przesądza. Mała luka też nie oznacza dobrego modelu: "
+            f"{code('ComplementNB')} ma {pct(gap['ComplementNB'], 1)} pp, bo słabo dopasowuje się "
+            f"już do treningu ({pct(train['ComplementNB'], 1)}%), a {code('Dummy')} ma lukę bliską "
+            "zera. Różnice rzędu 1–2 pp są porównywalne ze zmiennością między foldami."
+        ),
+        data_table(
+            ["Model", "F1 trening [%]", "F1 walidacja [%]", "Luka [pp]"],
+            [
+                [f"{r['rank']}. {r['config']}", pct(r["tuned_train_f1_macro_mean"]),
+                 pct(r["tuned_f1_macro_mean"]), pct(gap[r["config"]])]
+                for r in ranking.to_dict("records")
+            ],
+            [4.6 * cm, 3.1 * cm, 3.3 * cm, 2.4 * cm],
+            "<b>Tabela 11.</b> Luka trening–walidacja modeli strojonych (średnie z 10 foldów), w "
+            "kolejności rankingu.",
+            compact=True,
+        ),
+        paragraph("6.2. Błędy zwycięzcy poza treningiem", "h2"),
+        paragraph(
+            f"Macierz na rysunku 8 zawiera {matrix.sum()} predykcje, ale każda próbka development "
+            f"występuje w niej dwa razy, więc nie są to {matrix.sum()} niezależne obserwacje. "
+            f"{len(wrong)} błędy dotyczą dwóch próbek: {code('sample_id')} 83 (klasa 1 rozpoznana "
+            f"jako 2, w obu powtórzeniach) i {code('sample_id')} 25 (klasa 0 rozpoznana jako 1, w "
+            f"jednym). Klasy 0 i 2 nie są ze sobą mylone, co zgadza się z rysunkiem 4, na którym "
+            f"klasa 1 leży wzdłuż PC1 pomiędzy nimi. Próbka 83 jest trudna nie tylko dla zwycięzcy: błędnie "
+            f"klasyfikuje ją {missed_83} z {len(others)} predykcji wszystkich konfiguracji poza "
+            f"{code('Dummy')}. Większość modeli widzi ją więc jako podobną do klasy 2, ale to nie "
+            "wskazuje przyczyny i nie dowodzi, że etykieta jest błędna."
+        ),
+        figure(
+            plot_confusion(matrix, "rys8_macierz_oof.png"),
+            f"<b>Rysunek 8.</b> Macierz pomyłek OOF modelu {winner}: {matrix.sum()} predykcje dla "
+            f"{oof['sample_id'].nunique()} unikalnych próbek, w nawiasach udział w klasie "
+            f"prawdziwej. Model myli się {len(wrong)} razy, tylko na granicach klasy 1.",
+            width=9.2 * cm,
+        ),
+    ]
+
+
 def main():
     setup_matplotlib()
     register_fonts()
@@ -727,12 +1209,20 @@ def main():
     X_dev, y_dev = load_development()
     registry = pd.read_csv(RESULTS_DIR / "registry.csv")
     configs = pd.read_csv(RESULTS_DIR / "configs.csv")
+    ranking = pd.read_csv(RESULTS_DIR / "ranking.csv")
+    folds = pd.read_csv(RESULTS_DIR / "folds.csv")
+    predictions = pd.read_csv(RESULTS_DIR / "predictions.csv")
+    scaling = pd.read_csv(RESULTS_DIR / "scaling.csv")
+    frozen = json.loads((RESULTS_DIR / "frozen_selection.json").read_text(encoding="utf-8"))
 
     story = [
         paragraph("Turniej algorytmów uczenia maszynowego<br/>Wine — porównanie klasyfikatorów", "title"),
         paragraph("Raport projektowy", "subtitle"),
         *build_section_1(X_dev, y_dev, stats),
-        *build_section_3(registry, configs, stats),
+        *build_section_3(registry, configs, stats, frozen),
+        *build_section_4(ranking, folds, predictions, frozen),
+        *build_section_5(X_dev, ranking, folds, scaling),
+        *build_section_6(ranking, predictions),
     ]
     # invariant=1 pomija datę utworzenia, więc ten sam wynik daje identyczny plik PDF.
     document = SimpleDocTemplate(

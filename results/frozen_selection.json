@@ -1,0 +1,65 @@
+{
+  "winner": "QDA",
+  "test_models": [
+    "QDA",
+    "OneVsOne",
+    "LDA",
+    "NuSVC (RBF)",
+    "ExtraTrees",
+    "LogisticRegression",
+    "Dummy"
+  ],
+  "frozen_at": "2026-12-30T22:32:12+01:00",
+  "ranking_rule": "średnie F1 macro modeli strojonych z 10 foldów zewnętrznych (malejąco), accuracy (malejąco), nazwa (alfabetycznie)",
+  "selection_rule": "5 najlepszych z rankingu oraz LogisticRegression i Dummy, w kolejności rankingu CV",
+  "cv_results": [
+    {
+      "rank": 1,
+      "config": "QDA",
+      "f1_macro": 0.9893703568,
+      "accuracy": 0.989408867
+    },
+    {
+      "rank": 2,
+      "config": "OneVsOne",
+      "f1_macro": 0.9867072626,
+      "accuracy": 0.9860837438
+    },
+    {
+      "rank": 3,
+      "config": "LDA",
+      "f1_macro": 0.9861957537,
+      "accuracy": 0.9859605911
+    },
+    {
+      "rank": 4,
+      "config": "NuSVC (RBF)",
+      "f1_macro": 0.9860286693,
+      "accuracy": 0.9858374384
+    },
+    {
+      "rank": 5,
+      "config": "ExtraTrees",
+      "f1_macro": 0.9831591767,
+      "accuracy": 0.9825123153
+    },
+    {
+      "rank": 11,
+      "config": "LogisticRegression",
+      "f1_macro": 0.9800238875,
+      "accuracy": 0.9789408867
+    },
+    {
+      "rank": 42,
+      "config": "Dummy",
+      "f1_macro": 0.1908692933,
+      "accuracy": 0.4012315271
+    }
+  ],
+  "versions": {
+    "python": "3.12.10",
+    "scikit-learn": "1.8.0",
+    "numpy": "2.3.5",
+    "pandas": "2.2.3"
+  }
+}
